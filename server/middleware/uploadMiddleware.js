@@ -3,15 +3,26 @@ import path from 'path';
 import fs from 'fs';
 import { ErrorResponse } from './errorMiddleware.js';
 
-// Ensure uploads folder exists
-const uploadDir = './uploads';
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true });
-}
+// Ensure uploads folder exists (use /tmp in serverless environments where bundle FS is read-only)
+const isServerless = Boolean(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME);
+const uploadDir = isServerless ? path.join('/tmp', 'uploads') : './uploads';
+
+const ensureUploadDir = () => {
+  try {
+    if (!fs.existsSync(uploadDir)) {
+      fs.mkdirSync(uploadDir, { recursive: true });
+    }
+  } catch (err) {
+    console.warn('Upload directory init notice:', err.message);
+  }
+};
+
+ensureUploadDir();
 
 // Storage engine config
 const storage = multer.diskStorage({
   destination: function (req, file, cb) {
+    ensureUploadDir();
     cb(null, uploadDir);
   },
   filename: function (req, file, cb) {

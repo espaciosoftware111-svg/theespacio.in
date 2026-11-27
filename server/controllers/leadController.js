@@ -70,8 +70,43 @@ export const createLead = async (req, res, next) => {
       normalised.projectDetails.attachments = attachments;
     }
 
-    // ── Build Unified Lead Payload for Google Sheets ─────────────────
-    let sheetId;
+    const isMaterialsFlag = Boolean(
+      req.body.isMaterials ||
+      req.body.isMaterial ||
+      req.body.googleSheetData?.isMaterials ||
+      req.body.googleSheetData?.isMaterial ||
+      projectType === 'Materials' ||
+      projectType === 'Catalogue Request' ||
+      req.body.isCatalogue ||
+      req.body.catalogueMaterial ||
+      (serviceType && typeof serviceType === 'string' && serviceType.toLowerCase().includes('material')) ||
+      (req.body.productCategories && Array.isArray(req.body.productCategories) && req.body.productCategories.length > 0) ||
+      (req.body.materialCategories && req.body.materialCategories !== 'N/A' && req.body.materialCategories !== '-') ||
+      (materialDetails && materialDetails !== '-' && materialDetails !== 'N/A' && typeof materialDetails === 'string' && !materialDetails.toLowerCase().includes('none'))
+    );
+    const resolvedTargetSheet = isMaterialsFlag ? 'Materials Leads' : 'Leads';
+    normalised.leadId = req.body.leadId || `${isMaterialsFlag ? 'MAT-' : 'ESP-'}${Math.floor(100000 + Math.random() * 900000)}`;
+
+    // ── 1. Persist lead in database FIRST so Sheets outages never drop leads ──
+    let lead;
+    let dbSaved = false;
+    try {
+      lead = await Lead.create(normalised);
+      dbSaved = true;
+    } catch (dbErr) {
+      console.warn('Database lead save fallback active:', dbErr.message);
+      lead = {
+        ...normalised,
+        _id: 'local-' + Date.now(),
+        leadId: normalised.leadId,
+        createdAt: new Date(),
+      };
+    }
+
+    // ── 2. Build Unified Lead Payload & Sync to Google Sheets ─────────
+    let sheetSynced = false;
+    let sheetMethod = 'none';
+    let sheetError = null;
     try {
       const rawIp = req.headers['x-forwarded-for'] || req.socket.remoteAddress || req.ip || 'N/A';
       const ipAddress = typeof rawIp === 'string' ? rawIp.split(',')[0].trim() : rawIp;
@@ -85,26 +120,8 @@ export const createLead = async (req, res, next) => {
         phone2 = parts[1].trim();
       }
 
-      // Determine whether this submission is regarding materials
-      const isMaterials = Boolean(
-        req.body.isMaterials ||
-        req.body.isMaterial ||
-        req.body.googleSheetData?.isMaterials ||
-        req.body.googleSheetData?.isMaterial ||
-        projectType === 'Materials' ||
-        projectType === 'Catalogue Request' ||
-        req.body.isCatalogue ||
-        req.body.catalogueMaterial ||
-        (serviceType && typeof serviceType === 'string' && serviceType.toLowerCase().includes('material')) ||
-        (req.body.productCategories && Array.isArray(req.body.productCategories) && req.body.productCategories.length > 0) ||
-        (req.body.materialCategories && req.body.materialCategories !== 'N/A' && req.body.materialCategories !== '-') ||
-        (materialDetails && materialDetails !== '-' && materialDetails !== 'N/A' && typeof materialDetails === 'string' && !materialDetails.toLowerCase().includes('none'))
-      );
-
-      const targetSheet = isMaterials ? 'Materials Leads' : 'Leads';
-
       // Determine human-readable source / page type
-      let leadSource = isMaterials ? 'Material Catalogue Request' : 'Website Lead';
+      let leadSource = isMaterialsFlag ? 'Material Catalogue Request' : 'Website Lead';
       if (req.body.googleSheetData?.source) {
         leadSource = req.body.googleSheetData.source;
       } else if (projectType === 'Design Consultation' || projectType === 'Project Estimate' || projectType === 'Instant Project Estimate' || projectType === 'INSTANT_ESTIMATE') {
@@ -120,7 +137,7 @@ export const createLead = async (req, res, next) => {
       } else if (projectType === 'Spaces Estimate Request') {
         leadSource = `Spaces Gallery (${serviceType || 'More Designs Unlock'})`;
       } else if (req.body.googleSheetData || serviceType === 'contact_form') {
-        leadSource = isMaterials ? 'Contact Us (Materials Form)' : 'Contact Us Page';
+        leadSource = isMaterialsFlag ? 'Contact Us (Materials Form)' : 'Contact Us Page';
       } else if (projectType) {
         leadSource = `${projectType}`;
       }
@@ -130,7 +147,7 @@ export const createLead = async (req, res, next) => {
         || serviceType
         || projectType
         || (propertyDetails ? `${propertyDetails.propertyType || ''} ${propertyDetails.spaces || ''}`.trim() : '')
-        || (isMaterials ? 'Materials Inquiry' : 'N/A');
+        || (isMaterialsFlag ? 'Materials Inquiry' : 'N/A');
 
       const stageOrTimeline = (req.body.googleSheetData ? req.body.googleSheetData.stage : '')
         || timeline
@@ -143,7 +160,7 @@ export const createLead = async (req, res, next) => {
         || req.body.materialCategories
         || (req.body.productCategories ? req.body.productCategories.join(', ') : '')
         || (req.body.materialDetails ? (typeof req.body.materialDetails === 'object' ? JSON.stringify(req.body.materialDetails) : req.body.materialDetails) : '')
-        || (isMaterials ? requirement : '-');
+        || (isMaterialsFlag ? requirement : '-');
 
       const quantity = req.body.quantity
         || (req.body.googleSheetData ? req.body.googleSheetData.quantity : '')
@@ -156,6 +173,7 @@ export const createLead = async (req, res, next) => {
         || 'None';
 
       const unifiedPayload = {
+        leadId: lead.leadId,
         source: leadSource,
         name: name || (req.body.googleSheetData ? req.body.googleSheetData.name : 'N/A'),
         phone1,
@@ -168,38 +186,25 @@ export const createLead = async (req, res, next) => {
         quantity,
         notes: clientNotes,
         ipAddress,
-        isMaterials,
-        targetSheet,
-        sheetName: targetSheet
+        isMaterials: isMaterialsFlag,
+        targetSheet: resolvedTargetSheet,
+        sheetName: resolvedTargetSheet
       };
 
       const sheetRes = await appendToGoogleSheet(unifiedPayload);
-      if (sheetRes && sheetRes.id) {
-        sheetId = sheetRes.id;
+      sheetSynced = Boolean(sheetRes?.success);
+      sheetMethod = sheetRes?.method || 'failed';
+      sheetError = sheetRes?.error || null;
+
+      if (sheetSynced && sheetRes?.id && sheetRes.id !== lead.leadId) {
+        lead.leadId = sheetRes.id;
+        if (dbSaved) {
+          await Lead.findByIdAndUpdate(lead.id || lead._id, { leadId: sheetRes.id }).catch(() => {});
+        }
       }
     } catch (sheetErr) {
+      sheetError = sheetErr.message;
       console.warn('Google Sheets sync notice (non-fatal):', sheetErr.message);
-    }
-
-    if (sheetId) {
-      normalised.leadId = sheetId;
-    } else {
-      const isMat = Boolean(req.body.isMaterials || projectType === 'Materials' || projectType === 'Catalogue Request' || req.body.isCatalogue);
-      normalised.leadId = (isMat ? 'MAT-' : 'ESP-') + Math.floor(100000 + Math.random() * 900000);
-    }
-
-    // Save lead (with DB fallback for local / offline mode)
-    let lead;
-    try {
-      lead = await Lead.create(normalised);
-    } catch (dbErr) {
-      console.warn('MongoDB lead save fallback active:', dbErr.message);
-      lead = {
-        ...normalised,
-        _id: 'local-' + Date.now(),
-        leadId: normalised.leadId,
-        createdAt: new Date(),
-      };
     }
 
     // ── Send emails (non-blocking) ────────────────────────────────────
@@ -210,10 +215,14 @@ export const createLead = async (req, res, next) => {
           subject: `Your ESPACIO Consultation Request [Ref: ${lead.leadId}]`,
           html: leadConfirmationHTML(lead),
         });
+        const alertPrefix = sheetSynced ? '' : '[SHEETS SYNC FAILED] ';
+        const failureBanner = sheetSynced
+          ? ''
+          : `<div style="background:#FEE2E2;border:1px solid #EF4444;color:#991B1B;padding:12px 16px;margin-bottom:16px;border-radius:6px;font-family:sans-serif;font-size:13px;"><strong>Google Sheets Sync Warning:</strong> This lead could not be written to Google Sheets (${sheetError || 'unknown error'}). Please record it manually or check the webhook deployment.</div>`;
         await sendEmail({
           email: process.env.SMTP_USER || 'admin@theespacio.in',
-          subject: `New Lead — ${lead.name} [${lead.serviceType}]`,
-          html: adminNotificationHTML(lead),
+          subject: `${alertPrefix}New Lead — ${lead.name} [${lead.serviceType}]`,
+          html: failureBanner + adminNotificationHTML(lead),
         });
       } catch (mailErr) {
         console.error('SMTP Error:', mailErr.message);
@@ -223,7 +232,15 @@ export const createLead = async (req, res, next) => {
     res.status(201).json({
       success: true,
       message: 'Consultation request submitted successfully',
-      data: { leadId: lead.leadId, name: lead.name, sheet: req.body.isMaterials || projectType === 'Materials' || projectType === 'Catalogue Request' ? 'Materials Leads' : 'Leads' },
+      data: {
+        leadId: lead.leadId,
+        name: lead.name,
+        sheet: resolvedTargetSheet,
+        sheetSynced,
+        sheetMethod,
+        ...(sheetError ? { sheetError } : {}),
+        dbSaved
+      },
     });
   } catch (err) {
     next(err);

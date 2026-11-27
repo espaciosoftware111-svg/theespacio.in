@@ -8,6 +8,7 @@ import {
   Building2
 } from 'lucide-react';
 import axios from 'axios';
+import { submitLeadWithFallback } from '../utils/leadSync';
 import SEO from '../components/common/SEO';
 import ScrollDownIndicator from '../components/common/ScrollDownIndicator';
 import { getOptimizedImageUrl } from '../utils/imageOptimizer';
@@ -2336,48 +2337,25 @@ const WhatWeDo = () => {
         }
       };
 
-      let backendSynced = false;
-      try {
-        await axios.post('/api/leads', leadPayload);
-        backendSynced = true;
-      } catch (postErr) {
-        console.warn('Primary /api/leads endpoint notice:', postErr?.message);
-        try {
-          await axios.post('/leads', leadPayload);
-          backendSynced = true;
-        } catch (postErr2) {
-          console.warn('Fallback /leads endpoint notice:', postErr2?.message);
-        }
-      }
-
-      // Direct Webhook Fallback if backend was unreachable or in offline mode
-      const directWebhook = import.meta.env.VITE_GOOGLE_SHEET_WEBHOOK_URL;
-      if (!backendSynced && directWebhook && directWebhook.startsWith('http')) {
-        try {
-          await fetch(directWebhook, {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              timestamp: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }),
-              source: `Spaces Gallery (${spaceTitle} - Unlock Designs)`,
-              name: catalogForm.name.trim(),
-              phone1: cleanPhone1,
-              phone2: cleanPhone2,
-              email: catalogForm.email.trim(),
-              location: catalogForm.location.trim() || 'Hyderabad',
-              requirement: spaceTitle,
-              stage: 'Immediate (0-1 Month)',
-              materialDetails: '-',
-              notes: `Lead captured via "Fill Details to Unlock More Designs" modal for ${spaceTitle}. Secondary Phone: ${cleanPhone2 || 'None'}`,
-              status: 'NEW'
-            })
-          });
-          console.log('Direct Google Sheets fallback sync completed');
-        } catch (whErr) {
-          console.warn('Direct webhook fallback error:', whErr?.message);
-        }
-      }
+      await submitLeadWithFallback(leadPayload, {
+        timestamp: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }),
+        source: `Spaces Gallery (${spaceTitle} - Unlock Designs)`,
+        targetSheet: 'Leads',
+        sheetName: 'Leads',
+        isMaterials: false,
+        isMaterial: false,
+        leadId: leadPayload.leadId,
+        name: catalogForm.name.trim(),
+        phone1: cleanPhone1,
+        phone2: cleanPhone2,
+        email: catalogForm.email.trim(),
+        location: catalogForm.location.trim() || 'Hyderabad',
+        requirement: spaceTitle,
+        stage: 'Immediate (0-1 Month)',
+        materialDetails: '-',
+        notes: `Lead captured via "Fill Details to Unlock More Designs" modal for ${spaceTitle}. Secondary Phone: ${cleanPhone2 || 'None'}`,
+        status: 'NEW'
+      });
 
       setModalSubmitted(true);
     } catch (err) {

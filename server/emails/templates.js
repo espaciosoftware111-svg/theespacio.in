@@ -17,7 +17,7 @@ export const leadConfirmationHTML = (lead) => {
           </tr>
           <tr>
             <td style="padding: 6px 0; font-weight: bold;">Service Selected:</td>
-            <td style="padding: 6px 0; text-transform: capitalize;">${lead.serviceType.replace('_', ' ')}</td>
+            <td style="padding: 6px 0; text-transform: capitalize;">${String(lead.serviceType || 'interior_design').replace(/_/g, ' ')}</td>
           </tr>
           ${
             lead.propertyDetails?.location
@@ -64,7 +64,7 @@ export const adminNotificationHTML = (lead) => {
         </tr>
         <tr>
           <td style="padding: 8px 0; font-weight: bold; border-bottom: 1px solid #f9f9f9;">Service Requested:</td>
-          <td style="padding: 8px 0; text-transform: capitalize; border-bottom: 1px solid #f9f9f9;">${lead.serviceType.replace('_', ' ')}</td>
+          <td style="padding: 8px 0; text-transform: capitalize; border-bottom: 1px solid #f9f9f9;">${String(lead.serviceType || 'interior_design').replace(/_/g, ' ')}</td>
         </tr>
       </table>
 
@@ -79,7 +79,7 @@ export const adminNotificationHTML = (lead) => {
           </tr>
           <tr>
             <td style="padding: 8px 0; font-weight: bold; border-bottom: 1px solid #f9f9f9;">Spaces:</td>
-            <td style="padding: 8px 0; border-bottom: 1px solid #f9f9f9;">${lead.propertyDetails?.spaces?.join(', ') || 'N/A'}</td>
+            <td style="padding: 8px 0; border-bottom: 1px solid #f9f9f9;">${Array.isArray(lead.propertyDetails?.spaces) ? lead.propertyDetails.spaces.join(', ') : (lead.propertyDetails?.spaces || 'N/A')}</td>
           </tr>
           <tr>
             <td style="padding: 8px 0; font-weight: bold; border-bottom: 1px solid #f9f9f9;">Location:</td>
@@ -116,7 +116,7 @@ export const adminNotificationHTML = (lead) => {
         <table style="width: 100%; border-collapse: collapse; font-size: 14px;">
           <tr>
             <td style="padding: 8px 0; font-weight: bold; width: 30%; border-bottom: 1px solid #f9f9f9;">Categories:</td>
-            <td style="padding: 8px 0; border-bottom: 1px solid #f9f9f9;">${lead.materialDetails?.categories?.join(', ') || 'N/A'}</td>
+            <td style="padding: 8px 0; border-bottom: 1px solid #f9f9f9;">${Array.isArray(lead.materialDetails?.categories) ? lead.materialDetails.categories.join(', ') : (typeof lead.materialDetails === 'string' ? lead.materialDetails : 'N/A')}</td>
           </tr>
           <tr>
             <td style="padding: 8px 0; font-weight: bold; border-bottom: 1px solid #f9f9f9;">Quantity:</td>

@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { X, CheckCircle2, ArrowUpRight, Loader2 } from 'lucide-react';
-import axios from 'axios';
+import { submitLeadWithFallback } from '../../utils/leadSync';
 
 const QuoteModal = () => {
   const [isOpen, setIsOpen] = useState(false);
@@ -232,48 +232,25 @@ const QuoteModal = () => {
         }
       };
 
-      let backendSynced = false;
-      try {
-        await axios.post('/api/leads', leadPayload);
-        backendSynced = true;
-      } catch (backendErr) {
-        try {
-          await axios.post('/leads', leadPayload);
-          backendSynced = true;
-        } catch (err2) {
-          console.warn('Backend leads API notice:', err2.message);
-        }
-      }
-
-      // Direct Webhook Fallback if backend was unreachable
-      const directWebhook = import.meta.env.VITE_GOOGLE_SHEET_WEBHOOK_URL;
-      if (!backendSynced && directWebhook && directWebhook.startsWith('http')) {
-        try {
-          await fetch(directWebhook, {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              timestamp: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }),
-              source: quoteSource,
-              targetSheet,
-              sheetName: targetSheet,
-              isMaterials: isCatalogue,
-              leadId: generatedLeadId,
-              name: (formData.name || '').trim(),
-              phone1: cleanPhone1,
-              phone2: cleanPhone2,
-              email: (formData.email || '').trim(),
-              location: (formData.location || '').trim() || 'Hyderabad',
-              requirement: isCatalogue ? (productContext || 'Materials') : (isProjects ? 'Architecture & Projects' : 'Free Estimate'),
-              stage: 'Immediate (0-1 Month)',
-              materialDetails: isCatalogue ? (productContext || '-') : '-',
-              notes: `Lead captured via Quote Modal. Location: ${formData.location || 'Hyderabad'}. Secondary Phone: ${cleanPhone2 || 'None'}`,
-              status: 'NEW'
-            })
-          });
-        } catch {}
-      }
+      await submitLeadWithFallback(leadPayload, {
+        timestamp: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }),
+        source: quoteSource,
+        targetSheet,
+        sheetName: targetSheet,
+        isMaterials: isCatalogue,
+        isMaterial: isCatalogue,
+        leadId: generatedLeadId,
+        name: (formData.name || '').trim(),
+        phone1: cleanPhone1,
+        phone2: cleanPhone2,
+        email: (formData.email || '').trim(),
+        location: (formData.location || '').trim() || 'Hyderabad',
+        requirement: isCatalogue ? (productContext || 'Materials') : (isProjects ? 'Architecture & Projects' : 'Free Estimate'),
+        stage: 'Immediate (0-1 Month)',
+        materialDetails: isCatalogue ? (productContext || '-') : '-',
+        notes: `Lead captured via Quote Modal. Location: ${formData.location || 'Hyderabad'}. Secondary Phone: ${cleanPhone2 || 'None'}`,
+        status: 'NEW'
+      });
 
       // Dispatch unlock event for any listening project views
       window.dispatchEvent(new CustomEvent('projects-unlocked', { detail: { name: formData.name } }));

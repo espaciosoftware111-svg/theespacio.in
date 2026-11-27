@@ -3,7 +3,6 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
-import axios from 'axios';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -368,49 +367,59 @@ export const appendToGoogleSheet = async (typeOrData, optionalData) => {
     ].filter(url => url && typeof url === 'string' && url.startsWith('http'));
 
     const uniqueWebhooks = [...new Set(webhookUrls)];
+    let lastWebhookError = null;
 
     if (uniqueWebhooks.length > 0) {
       let finalLeadId = fallbackLeadId;
-      let anySuccess = false;
       for (const webhookUrl of uniqueWebhooks) {
         try {
           const res = await fetch(webhookUrl, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(comprehensivePayload),
-            redirect: 'follow'
+            redirect: 'follow',
+            signal: AbortSignal.timeout(8000)
           });
           const resText = await res.text();
-          let parsedData = {};
+          let parsedData = null;
           try {
             parsedData = JSON.parse(resText);
           } catch {}
+
+          // Apps Script returns HTTP 403/404 HTML when permissions or deployment URLs break; never treat non-OK or non-JSON responses as synced.
+          if (!res.ok || !parsedData || parsedData.success !== true) {
+            const snippet = resText ? resText.slice(0, 120).replace(/\s+/g, ' ') : '';
+            lastWebhookError = parsedData?.error || `HTTP ${res.status}${snippet ? ` (${snippet})` : ''}`;
+            console.warn(`Google Sheets Webhook rejected (${webhookUrl.substring(0, 45)}...): ${lastWebhookError}`);
+            continue;
+          }
+
           if (parsedData.leadId) {
             finalLeadId = parsedData.leadId;
           }
-          anySuccess = true;
           console.log(`Google Sheets: Successfully synced lead [${name}] to sheet "${targetSheet}" via Webhook (${webhookUrl.substring(0, 45)}...) (ID: ${finalLeadId})`);
+          return { success: true, id: finalLeadId, sheet: targetSheet, isMaterial, method: 'webhook' };
         } catch (webhookErr) {
+          lastWebhookError = webhookErr.message;
           console.warn(`Google Sheets Webhook sync error (${webhookUrl.substring(0, 45)}...):`, webhookErr.message);
         }
-      }
-      if (anySuccess) {
-        return { success: true, id: finalLeadId, sheet: targetSheet, isMaterial, method: 'webhook' };
       }
     }
 
     // ── 2. Method B: Official Google Sheets API v4 (Service Account) ───
     const auth = getAuth();
     if (!auth) {
-      console.warn('Google Sheets: No Google credentials found (GOOGLE_SHEETS_WEBHOOK_URL or GOOGLE_SERVICE_ACCOUNT_EMAIL & GOOGLE_PRIVATE_KEY or google-credentials.json).');
-      return { success: true, id: fallbackLeadId, sheet: targetSheet, isMaterial, method: 'local_fallback' };
+      const reason = lastWebhookError || 'No Google credentials found (GOOGLE_SHEETS_WEBHOOK_URL or Service Account).';
+      console.warn('Google Sheets sync incomplete:', reason);
+      return { success: false, id: fallbackLeadId, sheet: targetSheet, isMaterial, method: 'failed', error: reason };
     }
 
     const sheets = google.sheets({ version: 'v4', auth });
     const spreadsheetId = process.env.GOOGLE_SHEETS_SPREADSHEET_ID;
     if (!spreadsheetId) {
-      console.warn('Google Sheets: GOOGLE_SHEETS_SPREADSHEET_ID not set in .env.');
-      return { success: true, id: fallbackLeadId, sheet: targetSheet, isMaterial, method: 'local_fallback' };
+      const reason = lastWebhookError || 'GOOGLE_SHEETS_SPREADSHEET_ID not set in environment.';
+      console.warn('Google Sheets:', reason);
+      return { success: false, id: fallbackLeadId, sheet: targetSheet, isMaterial, method: 'failed', error: reason };
     }
 
     // Ensure the required sheet exists
@@ -446,6 +455,6 @@ export const appendToGoogleSheet = async (typeOrData, optionalData) => {
 
   } catch (err) {
     console.error('Google Sheets Service Error:', err.message);
-    return null;
+    return { success: false, id: null, sheet: null, error: err.message };
   }
 };

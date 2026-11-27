@@ -10,6 +10,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 dotenv.config({ path: path.resolve(__dirname, '../server/.env') });
+dotenv.config({ path: path.resolve(__dirname, '../client/.env') });
+dotenv.config({ path: path.resolve(__dirname, '../.env') });
 if (!process.env.JWT_SECRET) {
   process.env.JWT_SECRET = 'nzK7g7iDlzlDC5qF2Y5tgcZZc/nQqBr8KoVZW9rXkI0E/rWH7OBBPTI7A1QEKUC5RicIx8/42dw+GUWedUfhgg==';
 }

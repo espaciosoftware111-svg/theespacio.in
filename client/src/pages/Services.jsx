@@ -1,6 +1,6 @@
 import React, { useRef, useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
-import axios from 'axios';
+import { submitLeadWithFallback } from '../utils/leadSync';
 import { motion, AnimatePresence, useInView, useScroll, useTransform } from 'framer-motion';
 import { ArrowUpRight, CheckCircle2, MessageSquare, Compass, Layers, Palette, Settings } from 'lucide-react';
 import SEO from '../components/common/SEO';
@@ -575,47 +575,25 @@ const QuotationCalculator = () => {
       }
     };
 
-    let backendSynced = false;
-    try {
-      await axios.post('/api/leads', servicesPayload);
-      backendSynced = true;
-    } catch (err1) {
-      try {
-        await axios.post('/leads', servicesPayload);
-        backendSynced = true;
-      } catch (err2) {
-        console.warn('Backend leads sync notice:', err2?.message);
-      }
-    }
-
-    // Direct Webhook Fallback if backend was unreachable
-    const directWebhook = import.meta.env.VITE_GOOGLE_SHEET_WEBHOOK_URL;
-    if (!backendSynced && directWebhook && directWebhook.startsWith('http')) {
-      try {
-        await fetch(directWebhook, {
-          method: 'POST',
-          mode: 'no-cors',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            timestamp: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }),
-            source: 'Services Page (Project Estimate)',
-            targetSheet: 'Leads',
-            sheetName: 'Leads',
-            isMaterials: false,
-            leadId: generatedLeadId,
-            name: trimmedName,
-            phone1: trimmedPhone,
-            phone2: '',
-            email: `${trimmedPhone.replace(/\D/g, '')}@leads.theespacio.com`,
-            location: `Property: ${propLabel}`,
-            requirement: scopeLabel,
-            stage: finishGrade,
-            notes: `Project Estimate Calculator. Property: ${propLabel}, Scope: ${scopeLabel}, Grade: ${finishGrade}`,
-            status: 'NEW'
-          })
-        });
-      } catch {}
-    }
+    await submitLeadWithFallback(servicesPayload, {
+      timestamp: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }),
+      source: 'Services Page (Design Consultation)',
+      targetSheet: 'Leads',
+      sheetName: 'Leads',
+      isMaterials: false,
+      isMaterial: false,
+      leadId: generatedLeadId,
+      name: trimmedName,
+      phone1: trimmedPhone,
+      phone2: '',
+      email: `${trimmedPhone.replace(/\D/g, '')}@leads.theespacio.com`,
+      location: `Property: ${propLabel}`,
+      requirement: scopeLabel,
+      stage: finishGrade,
+      materialDetails: '-',
+      notes: `Design Consultation Calculator. Property: ${propLabel}, Scope: ${scopeLabel}, Grade: ${finishGrade}`,
+      status: 'NEW'
+    });
 
     setSubmitted(true);
   };

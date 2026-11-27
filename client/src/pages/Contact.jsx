@@ -5,6 +5,7 @@ import { CheckCircle, ArrowRight, ArrowLeft, Loader2, Check, MapPin, Phone, Mail
 import SEO from '../components/common/SEO';
 import axios from 'axios';
 import { getCMSData, STORAGE_KEYS } from '../utils/cmsStore';
+import { submitLeadWithFallback } from '../utils/leadSync';
 
 const defaultContactCMS = {
   exp_eyebrow: 'VISIT US',
@@ -379,8 +380,7 @@ const Contact = () => {
         console.warn('Firebase insert failed:', fErr.message);
       }
 
-      // 2. Send to local backend server (which performs Google Sheets synchronization)
-      let backendSynced = false;
+      // 2. Send to backend server (which performs Google Sheets synchronization)
       const targetSheet = isMaterials ? 'Materials Leads' : 'Leads';
       const materialCategoriesStr = isMaterials
         ? (formData.productCategories?.map(c => c === 'Others' ? `Others (${formData.otherMaterials})` : c).join(', ') || 'N/A')
@@ -427,50 +427,26 @@ const Contact = () => {
         }
       };
 
-      try {
-        await axios.post('/api/leads', contactPayload);
-        backendSynced = true;
-      } catch (bErr1) {
-        try {
-          await axios.post('/leads', contactPayload);
-          backendSynced = true;
-        } catch (bErr2) {
-          console.warn('Backend server leads call warning:', bErr2.message);
-        }
-      }
-
-      // Direct Webhook Fallback if backend was unreachable
-      const directWebhook = import.meta.env.VITE_GOOGLE_SHEET_WEBHOOK_URL;
-      if (!backendSynced && directWebhook && directWebhook.startsWith('http')) {
-        try {
-          await fetch(directWebhook, {
-            method: 'POST',
-            mode: 'no-cors',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              timestamp: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }),
-              source: isMaterials ? 'Contact Us (Materials Form)' : 'Contact Us (Consultation Form)',
-              targetSheet,
-              sheetName: targetSheet,
-              isMaterials,
-              leadId: generatedLeadId,
-              name: formData.fullName,
-              phone1: formData.mobile,
-              phone2: '',
-              email: formData.email,
-              location: formData.location || 'Hyderabad',
-              requirement: isMaterials ? 'Materials Inquiry' : (formData.requirement || 'Turnkey Interiors'),
-              stage: formData.stage || 'N/A',
-              materialDetails: isMaterials ? materialCategoriesStr : '-',
-              quantity: quantityStr,
-              notes: notes,
-              status: 'NEW'
-            })
-          });
-        } catch (e) {
-          console.warn('Direct webhook fallback notice:', e);
-        }
-      }
+      await submitLeadWithFallback(contactPayload, {
+        timestamp: new Date().toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' }),
+        source: isMaterials ? 'Contact Us (Materials Form)' : 'Contact Us (Consultation Form)',
+        targetSheet,
+        sheetName: targetSheet,
+        isMaterials,
+        isMaterial: isMaterials,
+        leadId: generatedLeadId,
+        name: formData.fullName,
+        phone1: formData.mobile,
+        phone2: '',
+        email: formData.email,
+        location: formData.location || 'Hyderabad',
+        requirement: isMaterials ? 'Materials Inquiry' : (formData.requirement || 'Turnkey Interiors'),
+        stage: formData.stage || 'N/A',
+        materialDetails: isMaterials ? materialCategoriesStr : '-',
+        quantity: quantityStr,
+        notes: notes,
+        status: 'NEW'
+      });
 
       navigate('/contact?success=true', { replace: true });
     } catch (err) {
